@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Google Drive Audio Playlist</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #111827;
+      color: #e5e7eb;
+      margin: 0;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      margin-bottom: 0.5rem;
+    }
+
+    #playerContainer {
+      width: 100%;
+      max-width: 700px;
+      background: #020617;
+      border-radius: 16px;
+      padding: 16px 20px 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      border: 1px solid #1f2937;
+    }
+
+    #audioPlayer {
+      width: 100%;
+      margin-top: 8px;
+    }
+
+    #currentTrack {
+      margin-top: 10px;
+      font-size: 0.9rem;
+      color: #9ca3af;
+    }
+
+    #controls {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    button {
+      flex: 1;
+      border: none;
+      border-radius: 999px;
+      padding: 8px 12px;
+      font-size: 0.9rem;
+      cursor: pointer;
+      background: #2563eb;
+      color: white;
+      transition: transform 0.05s ease, box-shadow 0.1s ease, background 0.1s ease;
+    }
+
+    button:hover {
+      background: #1d4ed8;
+      box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);
+      transform: translateY(-1px);
+    }
+
+    button:active {
+      transform: translateY(0);
+      box-shadow: none;
+    }
+
+    #playlist {
+      list-style: none;
+      margin: 16px 0 0;
+      padding: 0;
+      max-height: 320px;
+      overflow-y: auto;
+      border-top: 1px solid #1f2937;
+    }
+
+    #playlist li {
+      padding: 10px 6px;
+      font-size: 0.9rem;
+      border-bottom: 1px solid #111827;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      color: #d1d5db;
+    }
+
+    #playlist li span.track-index {
+      font-size: 0.75rem;
+      color: #6b7280;
+      min-width: 1.5rem;
+      text-align: right;
+    }
+
+    #playlist li span.track-name {
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #playlist li.active {
+      background: #1f2937;
+      color: #f9fafb;
+    }
+
+    #playlist li.active span.track-index {
+      color: #60a5fa;
+    }
+
+    #status {
+      margin-top: 8px;
+      font-size: 0.8rem;
+      color: #9ca3af;
+    }
+
+    a {
+      color: #93c5fd;
+    }
+  </style>
+</head>
+<body>
+  <div id="playerContainer">
+    <h1>Drive Folder Audio Player</h1>
+    <div id="status">Loading playlist from Google Drive…</div>
+
+    <audio id="audioPlayer" controls></audio>
+    <div id="currentTrack">No track loaded</div>
+
+    <div id="controls">
+      <button id="prevBtn">⏮ Prev</button>
+      <button id="playPauseBtn">▶ Play/Pause</button>
+      <button id="nextBtn">⏭ Next</button>
+    </div>
+
+    <ul id="playlist"></ul>
+  </div>
+
+  <script>
+    // TODO: 🔧 Put your own API key + folder ID here
+    const API_KEY = "AIzaSyBTpumOlpwDe63DPRElZkH3RKfmsXG11M0";
+    const ROOT_FOLDER_ID = "1YzyK2V2BcCvbrVOytNiXsL3Min262pxh"; // The ID part of the folder URL
+
+    const audio = document.getElementById("audioPlayer");
+  const playlistEl = document.getElementById("playlist");
+  const statusEl = document.getElementById("status");
+  const currentTrackEl = document.getElementById("currentTrack");
+
+  let tracks = [];
+  let currentIndex = -1;
+
+  async function driveQuery(query) {
+    const url =
+      "https://www.googleapis.com/drive/v3/files" +
+      "?q=" + encodeURIComponent(query) +
+      "&fields=files(id,name,mimeType)" +
+      "&key=" + encodeURIComponent(API_KEY);
+
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("Drive API error " + res.status);
+    const data = await res.json();
+    return data.files || [];
+  }
+
+  async function getAllAudioRecursively(folderId) {
+    let results = [];
+
+    // 1. Get all files + folders inside this folder
+    const children = await driveQuery(
+      `'${folderId}' in parents and trashed = false`
+    );
+
+    for (const item of children) {
+      if (item.mimeType === "application/vnd.google-apps.folder") {
+        // 📁 Recurse into subfolder
+        const sub = await getAllAudioRecursively(item.id);
+        results.push(...sub);
+      } else if (item.mimeType.startsWith("audio/")) {
+        // 🎵 Audio file
+        results.push(item);
+      }
+    }
+
+    return results;
+  }
+
+  function buildStreamUrl(fileId) {
+    return `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&key=${encodeURIComponent(API_KEY)}`;
+  }
+
+  function renderPlaylist() {
+    playlistEl.innerHTML = "";
+    tracks.forEach((file, index) => {
+      const li = document.createElement("li");
+      li.dataset.index = index;
+      li.textContent = file.name;
+      li.onclick = () => loadTrack(index, true);
+      playlistEl.appendChild(li);
+    });
+    updateActiveItem();
+  }
+
+  function updateActiveItem() {
+    [...playlistEl.children].forEach((li) =>
+      li.classList.toggle("active", Number(li.dataset.index) === currentIndex)
+    );
+  }
+
+  function loadTrack(index, autoplay = false) {
+    if (index < 0 || index >= tracks.length) return;
+    currentIndex = index;
+
+    const file = tracks[index];
+    audio.src = buildStreamUrl(file.id);
+    currentTrackEl.textContent = `Now Playing: ${file.name}`;
+    updateActiveItem();
+
+    if (autoplay) {
+      audio.play().catch(() => {});
+    }
+  }
+
+  function playNext() {
+    if (!tracks.length) return;
+    loadTrack((currentIndex + 1) % tracks.length, true);
+  }
+
+  function playPrev() {
+    if (!tracks.length) return;
+    loadTrack((currentIndex - 1 + tracks.length) % tracks.length, true);
+  }
+
+  audio.addEventListener("ended", playNext);
+
+  document.getElementById("nextBtn").onclick = playNext;
+  document.getElementById("prevBtn").onclick = playPrev;
+  document.getElementById("playPauseBtn").onclick = () =>
+    audio.paused ? audio.play() : audio.pause();
+
+  async function loadPlaylist() {
+    statusEl.textContent = "Scanning Drive folder…";
+
+    try {
+      const files = await getAllAudioRecursively(ROOT_FOLDER_ID);
+
+      if (!files.length) {
+        statusEl.textContent = "No audio files found.";
+        return;
+      }
+
+      // Sort alphabetically
+      tracks = files.sort((a, b) =>
+        a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+      );
+
+      renderPlaylist();
+      loadTrack(0);
+      statusEl.textContent = `Loaded ${tracks.length} track(s).`;
+    } catch (err) {
+      console.error(err);
+      statusEl.textContent = "Error: " + err.message;
+    }
+  }
+
+  loadPlaylist();
+</script>
+</body>
+</html>
